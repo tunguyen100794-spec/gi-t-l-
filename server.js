@@ -416,10 +416,53 @@ function buildPrintPayloadFromPNG(pngBuffer) {
 
 // ================== ROUTES ==================
 
-// ================== ZALO VIP CARD AUTO SEND (ANTI-SPAM CACHE 30 NGÀY) ==================
+// ================== ZALO VIP CARD AUTO SEND (ANTI-SPAM CACHE 15 NGÀY + LỌC HỘI VIÊN) ==================
 const VIP_CACHE_FILE = path.join(__dirname, "sent_vip_cache.json");
 const VIP_COOLDOWN_DAYS = 15;
 const ZALO_SECURITY_PATH = path.join(__dirname, "Zalo", "zalo_security.json");
+const MEMBER_API_URL = "https://giatsayquynhon.vn/the/api.php";
+const MEMBER_CHECK_TIMEOUT_MS = 4000;
+const ACTIVATED_CACHE_TTL_MS = 5 * 60 * 1000; // 5 phút
+const activatedMemberCache = new Map();
+
+async function isMemberActivated(cleanPhone) {
+  if (!cleanPhone) return false;
+
+  const cachedAt = activatedMemberCache.get(cleanPhone);
+  if (cachedAt && Date.now() - cachedAt < ACTIVATED_CACHE_TTL_MS) {
+    return true;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MEMBER_CHECK_TIMEOUT_MS);
+  try {
+    const fetchFn = globalThis.fetch || fetch.default || fetch;
+    const url = `${MEMBER_API_URL}?phone=${encodeURIComponent(cleanPhone)}`;
+    const res = await fetchFn(url, { method: "GET", signal: controller.signal });
+    if (!res.ok) {
+      console.warn(`[VIP-AUTO] API kiểm tra hội viên trả về HTTP ${res.status} cho ${cleanPhone}`);
+      return false;
+    }
+    const data = await res.json();
+    const isActivated =
+      data &&
+      data.status === "success" &&
+      (Number(data.customer?.is_activated) === 1 ||
+        Number(data.is_activated) === 1 ||
+        Boolean(data.customer?.activated_at));
+
+    if (isActivated) {
+      activatedMemberCache.set(cleanPhone, Date.now());
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.warn(`[VIP-AUTO] Không thể kiểm tra trạng thái thẻ cho ${cleanPhone} (${err.message}) -> tiếp tục theo bộ lọc 15 ngày.`);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function getZaloApiKey() {
   try {
@@ -479,6 +522,11 @@ async function triggerSendVipCard(phone, customerName) {
     }
     if (!cleanPhone || cleanPhone.length < 9) {
       console.log("[VIP-AUTO] Bỏ qua: SĐT không hợp lệ:", phone);
+      return;
+    }
+
+    if (await isMemberActivated(cleanPhone)) {
+      console.log(`[VIP-AUTO] Bỏ qua gửi Thẻ Thành Viên cho ${cleanPhone}: Khách đã đăng ký thẻ thành viên.`);
       return;
     }
 
