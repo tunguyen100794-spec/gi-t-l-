@@ -541,13 +541,17 @@ async function triggerSendVipCard(phone, customerName) {
 
     const greetingLine = cleanName ? `Kính chào Quý khách ${cleanName.toUpperCase()},` : "Kính chào Quý khách,";
 
-    const cardCaption = 
-      `🧺 GIẶT SẤY GOLD LAUNDRY\n` +
-      `${greetingLine}\n` +
-      `Cảm ơn Quý khách đã tin tưởng sử dụng dịch vụ tại Gold Laundry!\n\n` +
-      `Đăng ký thành viên MIỄN PHÍ để nhận ưu đãi: Giặt 7 lần tặng 1 lần, theo dõi đơn giặt trực tuyến và nhiều ưu đãi độc quyền.\n\n` +
-      `👉 Đăng ký: https://giatsayquynhon.vn/the\n\n` +
-      `Gold Laundry trân trọng cảm ơn Quý khách!`;
+    const cardCaption =
+      `✨ THÔNG BÁO ƯU ĐÃI THẺ THÀNH VIÊN ĐIỆN TỬ – GOLD LAUNDRY QUY NHƠN ✨\n\n` +
+      `Chỉ mất 30 giây đăng ký miễn phí bằng SĐT (không cần tải App), Quý khách nhận ngay trọn bộ 4 đặc quyền VIP:\n` +
+      `✅ Giặt 7 lần – TẶNG ngay 1 lần miễn phí\n` +
+      `✅ Giảm ngay 20% cho Học sinh – Sinh viên\n` +
+      `✅ Quà tặng bất ngờ vào dịp sinh nhật\n` +
+      `✅ Tích điểm đổi quà thật: Dù cao cấp, Áo mưa, Balo, Bình giữ nhiệt, Nón bảo hiểm & nhiều phần quà hấp dẫn khác!\n\n` +
+      `👉 Đăng ký thẻ ngay tại: https://giatsayquynhon.vn/the/\n` +
+      `(Hoặc nhấn giữ vào ảnh để quét mã QR, hoặc đọc SĐT tại quầy để nhân viên hỗ trợ mở thẻ nhé ạ!)\n\n` +
+      `📞 Hotline/Zalo: 0777.779.711\n` +
+      `📍 282 Diên Hồng, TP. Quy Nhơn`;
 
     console.log(`[VIP-AUTO] Đang gọi Zalo Gateway gửi Thẻ VIP tới ${cleanPhone}...`);
     const nodeFetch = require("node-fetch");

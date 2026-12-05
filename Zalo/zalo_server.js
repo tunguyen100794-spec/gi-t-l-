@@ -52,6 +52,7 @@ app.use(express.json({ limit: "1024kb" }));
 
 const ZALO_CREDENTIALS_PATH = path.join(__dirname, "zalo_credentials.json");
 const ZALO_QR_PATH = path.join(__dirname, "qr.png");
+const VIP_CARD_PROMO = path.join(__dirname, "vip_card_promo.jpg");
 const VIP_CARD_TEMPLATE = path.join(__dirname, "vip_card_full.png");
 const ASSETS_DIR = path.join(__dirname, "assets");
 const HEADER_MASCOT_PATH = path.join(ASSETS_DIR, "header_mascot.png");
@@ -292,15 +293,23 @@ async function downloadImage(url, filepath) {
 }
 
 // ─────────────────────────────────────────────────────────
-// Ghép mã QR vào phôi Thẻ VIP (System.Drawing native Windows)
+// Ghép mã QR thật sắc nét vào phôi Poster / Thẻ VIP (System.Drawing native Windows)
 // ─────────────────────────────────────────────────────────
-async function composeVipCard(templatePath, qrPath, outPath) {
+async function composeVipCard(templatePath, qrPath, outPath, isPromoPoster = true) {
   try {
     const normTpl = templatePath.replace(/\\/g, "/");
     const normQr = qrPath.replace(/\\/g, "/");
     const normOut = outPath.replace(/\\/g, "/");
 
-    const psCmd = `powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; $t = [System.Drawing.Bitmap]::FromFile('${normTpl}'); $q = [System.Drawing.Bitmap]::FromFile('${normQr}'); $g = [System.Drawing.Graphics]::FromImage($t); $dest = [System.Drawing.Rectangle]::new(262, 859, 175, 175); $src = [System.Drawing.Rectangle]::new(0, 0, $q.Width, $q.Height); $g.DrawImage($q, $dest, $src, [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $q.Dispose(); $t.Save('${normOut}', [System.Drawing.Imaging.ImageFormat]::Png); $t.Dispose()"`;
+    let psCmd = "";
+    if (isPromoPoster) {
+      // Phôi Poster mới (791x1024): phủ trắng xóa sạch vùng QR hỏng gốc (36,851,157,155)
+      // rồi vẽ mã QR thật sắc nét căn giữa hoàn mỹ tại (39,853,151,151)
+      psCmd = `powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; $srcTpl = [System.Drawing.Bitmap]::FromFile('${normTpl}'); $t = New-Object System.Drawing.Bitmap($srcTpl.Width, $srcTpl.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb); $q = [System.Drawing.Bitmap]::FromFile('${normQr}'); $g = [System.Drawing.Graphics]::FromImage($t); $g.DrawImage($srcTpl, 0, 0, $srcTpl.Width, $srcTpl.Height); $g.FillRectangle([System.Drawing.Brushes]::White, 36, 851, 157, 155); $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor; $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half; $dest = [System.Drawing.Rectangle]::new(39, 853, 151, 151); $src = [System.Drawing.Rectangle]::new(0, 0, $q.Width, $q.Height); $g.DrawImage($q, $dest, $src, [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $q.Dispose(); $srcTpl.Dispose(); $t.Save('${normOut}', [System.Drawing.Imaging.ImageFormat]::Png); $t.Dispose()"`;
+    } else {
+      // Phôi Thẻ VIP cũ (dự phòng)
+      psCmd = `powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; $t = [System.Drawing.Bitmap]::FromFile('${normTpl}'); $q = [System.Drawing.Bitmap]::FromFile('${normQr}'); $g = [System.Drawing.Graphics]::FromImage($t); $dest = [System.Drawing.Rectangle]::new(262, 859, 175, 175); $src = [System.Drawing.Rectangle]::new(0, 0, $q.Width, $q.Height); $g.DrawImage($q, $dest, $src, [System.Drawing.GraphicsUnit]::Pixel); $g.Dispose(); $q.Dispose(); $t.Save('${normOut}', [System.Drawing.Imaging.ImageFormat]::Png); $t.Dispose()"`;
+    }
     execSync(psCmd);
     return fs.existsSync(outPath);
   } catch (psErr) {
@@ -352,17 +361,22 @@ async function handleSendVipCard({ phone, message, sendImage = true, noImage = f
   const isOldTemplate = message && (
     message.includes("tin chọn dịch vụ") || 
     message.includes("đặc quyền: 💳") ||
-    message.includes("giatsayquynhon.vn/the\n\nHotline")
+    message.includes("giatsayquynhon.vn/the\n\nHotline") ||
+    message.includes("Đăng ký thành viên MIỄN PHÍ để nhận ưu đãi: Giặt 7 lần tặng 1 lần")
   );
 
   const cardCaption =
     (!message || isOldTemplate)
-      ? `🧺 GIẶT SẤY GOLD LAUNDRY\n` +
-        `${greetingLine}\n` +
-        `Cảm ơn Quý khách đã tin tưởng sử dụng dịch vụ tại Gold Laundry!\n\n` +
-        `Đăng ký thành viên MIỄN PHÍ để nhận ưu đãi: Giặt 7 lần tặng 1 lần, theo dõi đơn giặt trực tuyến và nhiều ưu đãi độc quyền.\n\n` +
-        `👉 Đăng ký: https://giatsayquynhon.vn/the\n\n` +
-        `Gold Laundry trân trọng cảm ơn Quý khách!`
+      ? `✨ THÔNG BÁO ƯU ĐÃI THẺ THÀNH VIÊN ĐIỆN TỬ – GOLD LAUNDRY QUY NHƠN ✨\n\n` +
+        `Chỉ mất 30 giây đăng ký miễn phí bằng SĐT (không cần tải App), Quý khách nhận ngay trọn bộ 4 đặc quyền VIP:\n` +
+        `✅ Giặt 7 lần – TẶNG ngay 1 lần miễn phí\n` +
+        `✅ Giảm ngay 20% cho Học sinh – Sinh viên\n` +
+        `✅ Quà tặng bất ngờ vào dịp sinh nhật\n` +
+        `✅ Tích điểm đổi quà thật: Dù cao cấp, Áo mưa, Balo, Bình giữ nhiệt, Nón bảo hiểm & nhiều phần quà hấp dẫn khác!\n\n` +
+        `👉 Đăng ký thẻ ngay tại: https://giatsayquynhon.vn/the/\n` +
+        `(Hoặc nhấn giữ vào ảnh để quét mã QR, hoặc đọc SĐT tại quầy để nhân viên hỗ trợ mở thẻ nhé ạ!)\n\n` +
+        `📞 Hotline/Zalo: 0777.779.711\n` +
+        `📍 282 Diên Hồng, TP. Quy Nhơn`
       : message;
 
   const shouldSendImage = (sendImage !== false && !noImage);
@@ -390,14 +404,22 @@ async function handleSendVipCard({ phone, message, sendImage = true, noImage = f
   let finalSendPath = null;
 
   try {
+    const usePromoPoster = fs.existsSync(VIP_CARD_PROMO);
     await QRCode.toFile(tempQrPath, cardUrl, {
-      width: 175,
+      width: usePromoPoster ? 302 : 175,
       margin: 1,
-      color: { dark: "#0f172a", light: "#ffffff" },
+      errorCorrectionLevel: "M",
+      color: { dark: usePromoPoster ? "#0c3b28" : "#0f172a", light: "#ffffff" },
     });
 
-    if (fs.existsSync(VIP_CARD_TEMPLATE)) {
-      const composed = await composeVipCard(VIP_CARD_TEMPLATE, tempQrPath, finalCardPath);
+    if (usePromoPoster) {
+      const composed = await composeVipCard(VIP_CARD_PROMO, tempQrPath, finalCardPath, true);
+      if (composed && fs.existsSync(finalCardPath)) {
+        finalSendPath = finalCardPath;
+        console.log(`[BOT-VIP] ✓ Đã ghép xong ảnh Poster Thẻ VIP mới (QR thật sắc nét) cho ${cleanPhone}`);
+      }
+    } else if (fs.existsSync(VIP_CARD_TEMPLATE)) {
+      const composed = await composeVipCard(VIP_CARD_TEMPLATE, tempQrPath, finalCardPath, false);
       if (composed && fs.existsSync(finalCardPath)) {
         finalSendPath = finalCardPath;
         console.log(`[BOT-VIP] ✓ Đã ghép xong ảnh Thẻ VIP hoàn chỉnh cho ${cleanPhone}`);
