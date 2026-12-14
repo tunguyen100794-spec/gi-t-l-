@@ -151,10 +151,10 @@ function getOrderDedupKey(data) {
     data.Row_ID ||
     "";
   const cleanInvoiceId = String(invoiceIdRaw).replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  if (cleanInvoiceId) {
-    return `INV_${cleanInvoiceId}`;
-  }
   const cleanPhone = String(data.Customer_Phone || "").replace(/[^0-9]/g, "");
+  if (cleanInvoiceId) {
+    return cleanPhone ? `INV_${cleanInvoiceId}_${cleanPhone}` : `INV_${cleanInvoiceId}`;
+  }
   const cleanAmount = String(data.Bill_Amount || "").replace(/[^0-9]/g, "");
   const dateStr = String(data.Complete_Date || "").trim();
   const nameStr = String(data.Customer_Name || "").trim();
@@ -1141,7 +1141,8 @@ app.post("/webhook/zalo", async (req, res) => {
 
   // Chống gửi trùng lặp (Deduplication) từ AppSheet Retry
   if (isOrderDuplicate(req.body)) {
-    console.warn(`[WEBHOOK-ORDER] ⚠️ Bỏ qua webhook trùng lặp cho SĐT ${Customer_Phone} (đơn vừa được tiếp nhận trong 10 phút).`);
+    const dedupKey = getOrderDedupKey(req.body);
+    console.warn(`[WEBHOOK-ORDER] ⚠️ Bỏ qua webhook trùng lặp cho SĐT ${Customer_Phone} (key: ${dedupKey}, đơn vừa được tiếp nhận trong 10 phút).`);
     return res.json({
       ok: true,
       duplicated: true,
