@@ -1072,7 +1072,7 @@ app.get("/", (req, res) => {
       ${isZaloReady ? "● ĐÃ SẴN SÀNG HOẠT ĐỘNG" : "○ ĐANG KHỞI TẠO KẾT NỐI..."}
     </div>
     <p>
-      <b>Port 3001:</b> Webhook AppSheet (gold-zalo.vtechqn.online)<br>
+      <b>Port 3001:</b> Webhook AppSheet (laundry.saovietquynhon.com qua server.js)<br>
       <b>Port 5050:</b> Web Thu Ngân (quanly.html - Mời Thẻ VIP)<br>
       <b>🎂 Sinh Nhật:</b> Tự động quét 08:30 sáng (Voucher 50%)
     </p>
@@ -1351,7 +1351,7 @@ const server3001 = app.listen(PORT_APPSHEET, "0.0.0.0", () => {
   console.log(`====================================================`);
   console.log(`✨ GOLD LAUNDRY ZALO BOT SERVER (MERGED) ✨`);
   console.log(`[PORT 3001] AppSheet Webhook: http://0.0.0.0:${PORT_APPSHEET}/webhook/zalo`);
-  console.log(`[PORT 3001] Cloudflare Tunnel: gold-zalo.vtechqn.online`);
+  console.log(`[PORT 3001] Cloudflare Tunnel: laundry.saovietquynhon.com (qua server.js)`);
 });
 
 const server5050 = app.listen(PORT_THUNGAN, "0.0.0.0", () => {

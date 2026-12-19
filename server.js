@@ -8,15 +8,18 @@
  * - Thêm nhiều Chrome args ổn định hơn (giảm crash, tiết kiệm RAM)
  * - Log rõ ràng khi relaunch
  *
- * Endpoints (tất cả dưới prefix /goldlaundry):
- * - GET /goldlaundry/ → thông báo
- * - GET /goldlaundry/health → OK
- * - GET /goldlaundry/last → JSON body cuối cùng
- * - POST /goldlaundry/print → in hóa đơn
- * - POST /goldlaundry/print-request → in phiếu yêu cầu giặt ủi
- * - POST /goldlaundry/send-zns → gửi ZNS
+ * Endpoints:
+ * - GET  /                     → thông báo trạng thái
+ * - POST /                     → Unified Webhook (type: "request" | "invoice" | "zalo")
+ * - POST /goldlaundry          → Unified Webhook (alias)
+ * - POST /goldlaundry/webhook  → Unified Webhook (alias)
+ * - GET  /goldlaundry/         → thông báo
+ * - GET  /goldlaundry/health   → OK
+ * - GET  /goldlaundry/last     → JSON body cuối cùng
+ * - POST /goldlaundry/print    → in hóa đơn (tương thích ngược)
+ * - POST /goldlaundry/print-request → in phiếu yêu cầu giặt ủi (tương thích ngược)
  *
- * Cloudflare Tunnel: lyhuynh.online → localhost:3000
+ * Cloudflare Tunnel: laundry.saovietquynhon.com → localhost:3000
  */
 const express = require("express");
 const net = require("net");
@@ -24,7 +27,6 @@ const puppeteer = require("puppeteer");
 const { PNG } = require("pngjs");
 const { format } = require('date-fns');
 const fetch = require("node-fetch");
-const { URLSearchParams } = require("url");
 const fs = require("fs");
 const path = require("path");
 
@@ -584,10 +586,124 @@ async function triggerSendVipCard(phone, customerName) {
   }
 }
 
+const ZALO_WEBHOOK_URL = process.env.ZALO_WEBHOOK_URL || "http://127.0.0.1:3001/webhook/zalo";
+const ZALO_FORWARD_TIMEOUT_MS = 25000;
+
+/**
+ * Chuẩn hóa danh sách IP máy in từ payload request.
+ */
+function parsePrinters(printerField) {
+  let printers = printerField || [];
+  if (typeof printers === "string") printers = [printers];
+  if (!Array.isArray(printers) || printers.length === 0) {
+    throw new Error("No printer IP provided");
+  }
+  return printers.map((ip) => String(ip).trim()).filter(Boolean);
+}
+
+/**
+ * Render HTML -> PNG -> ESC/POS và gửi tới các máy in theo số lần Print_Times.
+ */
+async function executePrintJob(body, htmlBuilder, label) {
+  const printers = parsePrinters(body.printer);
+  if (printers.length === 0) {
+    throw new Error("No printer IP provided");
+  }
+  const printTimes = Math.max(1, parseInt(body.Print_Times, 10) || 1);
+  const html = htmlBuilder(body);
+  const png = await renderHTMLToPNGBuffer(html);
+  const payload = buildPrintPayloadFromPNG(png);
+
+  for (let i = 0; i < printTimes; i++) {
+    for (const ip of printers) {
+      await printRaw(payload, ip);
+    }
+    console.log(`Printed ${label} ${i + 1} of ${printTimes}`);
+  }
+}
+
+/**
+ * Kích hoạt gửi ngầm Thẻ VIP qua Zalo Gateway (non-blocking, không làm trễ máy in).
+ */
+function triggerVipInBackground(body) {
+  const phoneToVip = body.phone || body.customer_phone;
+  const customerNameToVip = body.customer || "";
+  if (phoneToVip) {
+    setImmediate(() => {
+      triggerSendVipCard(phoneToVip, customerNameToVip).catch((err) => {
+        console.error("[VIP-AUTO] Background task error:", err.message);
+      });
+    });
+  }
+}
+
+/**
+ * Chuyển tiếp webhook hoàn thành đơn hàng sang Zalo Bot (port 3001).
+ */
+async function forwardToZaloWebhook(body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ZALO_FORWARD_TIMEOUT_MS);
+  try {
+    const fetchFn = globalThis.fetch || fetch.default || fetch;
+    const response = await fetchFn(ZALO_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { ok: response.ok, raw: text };
+    }
+    return { status: response.status, data: parsed };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Xử lý Unified Webhook từ AppSheet theo trường "type": request | invoice | zalo.
+ */
+async function handleUnifiedWebhook(req, res) {
+  try {
+    const body = req.body || {};
+    LAST = { at: new Date().toISOString(), ip: req.ip, body };
+    const type = String(body.type || "").trim().toLowerCase();
+    console.log(`Incoming unified webhook (type="${type || "none"}"):`, JSON.stringify(body));
+
+    if (type === "request") {
+      triggerVipInBackground(body);
+      await executePrintJob(body, buildRequestTicketHTML, "request ticket");
+      return res.json({ ok: true, type: "request" });
+    }
+
+    if (type === "invoice") {
+      await executePrintJob(body, buildReceiptHTML, "invoice");
+      return res.json({ ok: true, type: "invoice" });
+    }
+
+    if (type === "zalo") {
+      const result = await forwardToZaloWebhook(body);
+      return res.status(result.status).json(result.data);
+    }
+
+    return res.status(400).json({
+      ok: false,
+      error: `Invalid or missing "type": "${body.type ?? ""}". Expected "request", "invoice", or "zalo".`,
+    });
+  } catch (e) {
+    console.error("Unified webhook error:", e);
+    return res.status(500).json({ ok: false, error: e.message });
+  }
+}
+
 const goldlaundryRouter = express.Router();
 
 
-goldlaundryRouter.get("/", (req, res) => res.send("Gold Laundry Printer Ready - Use /goldlaundry/print"));
+goldlaundryRouter.get("/", (req, res) => res.send("Gold Laundry Printer Ready - Use POST / with type: request | invoice | zalo"));
 goldlaundryRouter.get("/health", (req, res) => res.send("OK"));
 goldlaundryRouter.get("/last", (req, res) => res.json(LAST));
 goldlaundryRouter.all("/restart", (req, res) => {
@@ -595,25 +711,16 @@ goldlaundryRouter.all("/restart", (req, res) => {
   setTimeout(() => process.exit(0), 500);
 });
 
+goldlaundryRouter.post("/", handleUnifiedWebhook);
+goldlaundryRouter.post("/webhook", handleUnifiedWebhook);
+
 goldlaundryRouter.post("/print", async (req, res) => {
   try {
-    LAST = { at: new Date().toISOString(), ip: req.ip, body: req.body || null };
-    console.log("Incoming /goldlaundry/print:", JSON.stringify(req.body || {}));
+    const body = req.body || {};
+    LAST = { at: new Date().toISOString(), ip: req.ip, body };
+    console.log("Incoming /goldlaundry/print:", JSON.stringify(body));
 
-    const html = buildReceiptHTML(req.body || {});
-    const png = await renderHTMLToPNGBuffer(html);
-    const payload = buildPrintPayloadFromPNG(png);
-
-    let printers = req.body.printer || [];
-    if (typeof printers === "string") printers = [printers];
-    if (!Array.isArray(printers) || printers.length === 0) {
-      throw new Error("No printer IP provided");
-    }
-
-    for (const ip of printers) {
-      await printRaw(payload, ip);
-    }
-
+    await executePrintJob(body, buildReceiptHTML, "invoice");
     res.json({ ok: true });
   } catch (e) {
     console.error("Print error:", e);
@@ -623,37 +730,12 @@ goldlaundryRouter.post("/print", async (req, res) => {
 
 goldlaundryRouter.post("/print-request", async (req, res) => {
   try {
-    LAST = { at: new Date().toISOString(), ip: req.ip, body: req.body || null };
-    console.log("Incoming /goldlaundry/print-request:", JSON.stringify(req.body || {}));
+    const body = req.body || {};
+    LAST = { at: new Date().toISOString(), ip: req.ip, body };
+    console.log("Incoming /goldlaundry/print-request:", JSON.stringify(body));
 
-    // Kích hoạt gửi ngầm Thẻ VIP qua Zalo (Non-blocking, không làm trễ máy in)
-    const phoneToVip = req.body.phone || req.body.customer_phone;
-    const customerNameToVip = req.body.customer || "";
-    if (phoneToVip) {
-      setImmediate(() => {
-        triggerSendVipCard(phoneToVip, customerNameToVip).catch(err => {
-          console.error("[VIP-AUTO] Background task error:", err.message);
-        });
-      });
-    }
-
-    const printTimes = parseInt(req.body.Print_Times, 10) || 1;
-    for (let i = 0; i < printTimes; i++) {
-      const html = buildRequestTicketHTML(req.body || {});
-      const png = await renderHTMLToPNGBuffer(html);
-      const payload = buildPrintPayloadFromPNG(png);
-
-      let printers = req.body.printer || [];
-      if (typeof printers === "string") printers = [printers];
-      if (!Array.isArray(printers) || printers.length === 0) {
-        throw new Error("No printer IP provided");
-      }
-
-      for (const ip of printers) {
-        await printRaw(payload, ip);
-      }
-      console.log(`Printed request ticket ${i + 1} of ${printTimes}`);
-    }
+    triggerVipInBackground(body);
+    await executePrintJob(body, buildRequestTicketHTML, "request ticket");
 
     res.json({ ok: true });
   } catch (e) {
@@ -662,102 +744,17 @@ goldlaundryRouter.post("/print-request", async (req, res) => {
   }
 });
 
-goldlaundryRouter.post("/send-zns", async (req, res) => {
-  try {
-    const body = req.body || {};
-    const app_id = body.app_id;
-    const app_secret = body.app_secret;
-    const refresh_token = body.refresh_token;
-
-    if (!app_id || !app_secret || !refresh_token) {
-      throw new Error("Missing credentials: app_id, app_secret, refresh_token");
-    }
-
-    console.log("Incoming /goldlaundry/send-zns:", JSON.stringify(body));
-
-    // Refresh access_token
-    console.log("Refreshing Zalo access token...");
-    const refreshResponse = await fetch("https://oauth.zaloapp.com/v4/oa/access_token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "secret_key": app_secret
-      },
-      body: new URLSearchParams({
-        app_id: app_id,
-        refresh_token: refresh_token,
-        grant_type: "refresh_token"
-      })
-    });
-
-    const refreshData = await refreshResponse.json();
-    if (!refreshResponse.ok || refreshData.error) {
-      throw new Error(`Refresh failed: ${refreshData.error_name || refreshData.message || "Unknown error"}`);
-    }
-
-    const access_token = refreshData.access_token;
-    const new_refresh_token = refreshData.refresh_token;
-
-    console.log("Access token refreshed successfully.");
-
-    // Gửi ZNS
-    const payload = {
-      recipient: {
-        phone: body.number_phone || ""
-      },
-      message: {
-        attachment: {
-          type: "template",
-          payload: {
-            template_id: 530398,
-            template_data: {
-              customer_code: body.customer_code || "",
-              time: body.time || "",
-              number_service: body.number_service || 0,
-              number_DTL: body.number_DTL || 0,
-              number_phone: body.number_phone || "",
-              TM: body.TM || ""
-            }
-          }
-        }
-      },
-      mode: "development"
-    };
-
-    const znsResponse = await fetch("https://openapi.zalo.me/v2.0/oa/message", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "access_token": access_token
-      },
-      body: JSON.stringify(payload)
-    });
-
-    const zaloResult = await znsResponse.json();
-    console.log("Zalo response:", zaloResult);
-
-    if (znsResponse.ok) {
-      res.json({ ok: true, zalo: zaloResult, new_refresh_token });
-    } else {
-      res.status(znsResponse.status).json({ ok: false, zalo: zaloResult });
-    }
-  } catch (e) {
-    console.error("Send ZNS error:", e);
-    res.status(500).json({ ok: false, error: e.message });
-  }
-});
-
 // Gắn router
 app.use('/goldlaundry', goldlaundryRouter);
 
-// Route gốc
-app.get("/", (req, res) => res.send("Cloudflare Tunnel OK - Use /goldlaundry/print or /goldlaundry/health"));
+// Route gốc (Unified Webhook + Health)
+app.post("/", handleUnifiedWebhook);
+app.get("/", (req, res) => res.send("Cloudflare Tunnel OK - Use POST / (type: request | invoice | zalo) or /goldlaundry/health"));
 
 // ================== START ==================
 app.listen(API_PORT, () => {
   console.log(`✅ API listening: http://127.0.0.1:${API_PORT}`);
-  console.log(`🖨️ Webhook URL: https://lyhuynh.online/goldlaundry/print`);
-  console.log(`🔔 ZNS URL: https://lyhuynh.online/goldlaundry/send-zns`);
+  console.log(`🌐 Unified Webhook URL: https://laundry.saovietquynhon.com`);
   console.log(`🧾 Hóa đơn: 80mm, dài tối thiểu ~10cm | TOP_PAD=${TOP_PAD} FEED_LINES=${FEED_LINES}`);
   console.log(`🔧 Puppeteer robust mode: auto-relaunch khi ConnectionClosedError`);
 });
