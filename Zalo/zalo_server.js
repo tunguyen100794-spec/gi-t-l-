@@ -94,6 +94,7 @@ function validateApiKey(req) {
   }
 }
 
+const ENABLE_ZALO = process.env.ENABLE_ZALO === "true";
 let zaloClient = null;
 let isZaloReady = false;
 let isLoggingIn = false;
@@ -940,6 +941,12 @@ async function handleAppSheetOrder(data) {
 // Quản lý đăng nhập Zalo (Telegram QR)
 // ─────────────────────────────────────────────────────────
 async function checkAndLogin(force = false) {
+  if (!ENABLE_ZALO) {
+    isZaloReady = false;
+    isLoggingIn = false;
+    console.log("[ZALO-DISABLED] Tính năng Zalo & cảnh báo hết hạn đã bị tắt (ENABLE_ZALO=false).");
+    return;
+  }
   if (force) {
     isZaloReady = false;
     isLoggingIn = false;
@@ -1001,16 +1008,20 @@ async function checkAndLogin(force = false) {
   }
 }
 
-// Khởi tạo Zalo tự động lần đầu
-checkAndLogin();
+// Khởi tạo Zalo tự động lần đầu (chỉ chạy khi ENABLE_ZALO=true)
+if (ENABLE_ZALO) {
+  checkAndLogin();
 
-// Lên lịch kiểm tra mỗi 15 phút
-setInterval(() => {
-  if (!isZaloReady) {
-    console.log("Zalo is not ready, attempting to login again...");
-    checkAndLogin();
-  }
-}, 15 * 60 * 1000);
+  // Lên lịch kiểm tra mỗi 15 phút
+  setInterval(() => {
+    if (!isZaloReady) {
+      console.log("Zalo is not ready, attempting to login again...");
+      checkAndLogin();
+    }
+  }, 15 * 60 * 1000);
+} else {
+  console.log("[ZALO-DISABLED] Đã tắt tự động đăng nhập Zalo và cảnh báo hết hạn Telegram.");
+}
 
 // ─────────────────────────────────────────────────────────
 // API Routes
@@ -1312,6 +1323,7 @@ app.post("/api/reconcile/batch", (req, res) => {
 let lastBirthdayRunDay = "";
 
 setInterval(async () => {
+  if (!ENABLE_ZALO) return;
   try {
     const now = new Date();
     const vnNow = new Date(now.getTime() + (7 * 60 + now.getTimezoneOffset()) * 60000);

@@ -586,6 +586,7 @@ async function triggerSendVipCard(phone, customerName) {
   }
 }
 
+const ENABLE_ZALO = process.env.ENABLE_ZALO === "true";
 const ZALO_WEBHOOK_URL = process.env.ZALO_WEBHOOK_URL || "http://127.0.0.1:3001/webhook/zalo";
 const ZALO_FORWARD_TIMEOUT_MS = 25000;
 
@@ -626,6 +627,7 @@ async function executePrintJob(body, htmlBuilder, label) {
  * Kích hoạt gửi ngầm Thẻ VIP qua Zalo Gateway (non-blocking, không làm trễ máy in).
  */
 function triggerVipInBackground(body) {
+  if (!ENABLE_ZALO) return;
   const phoneToVip = body.phone || body.customer_phone;
   const customerNameToVip = body.customer || "";
   if (phoneToVip) {
@@ -641,6 +643,13 @@ function triggerVipInBackground(body) {
  * Chuyển tiếp webhook hoàn thành đơn hàng sang Zalo Bot (port 3001).
  */
 async function forwardToZaloWebhook(body) {
+  if (!ENABLE_ZALO) {
+    console.log("[ZALO-DISABLED] Bỏ qua webhook type='zalo' vì tính năng Zalo đã được tắt.");
+    return {
+      status: 200,
+      data: { ok: true, disabled: true, message: "Zalo module is disabled" },
+    };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ZALO_FORWARD_TIMEOUT_MS);
   try {
